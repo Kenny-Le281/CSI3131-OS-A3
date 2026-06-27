@@ -13,69 +13,61 @@
 #include <semaphore.h>
 #include <unistd.h>
 #include <time.h>
+#include <stdbool.h>
 
-#define NUMBER_OF_CHAIRS 3
-#define MAX_HELP_SESSIONS 3
+int number_of_chairs = 3;
+
+// We are limiting the number of help sessions to avoid infinite loops.
+int max_help_sessions = 3;
 
 int num_students;
-
-// Shared waiting room data
 int waiting_students = 0;
-int waiting_queue[NUMBER_OF_CHAIRS];
-int next_seat = 0;
+int *waiting_queue;
+int next_available_seat = 0;
 int next_help = 0;
+bool all_students_done = false;
 
-// Used to stop the TA thread at the end
-int all_students_done = 0;
-
-// Mutex lock protects shared variables
 pthread_mutex_t mutex;
+sem_t students_sem;
+sem_t *student_ready;
+sem_t *help_done;
 
-// Semaphores
-sem_t students_sem;      // Counts students waiting for help
-sem_t *student_ready;    // TA signals specific student to come in
-sem_t *help_done;        // TA signals specific student that help is finished
-
-// We're using random sleep to simulate students programming or the TA helping for a random amount of time 
-void random_sleep(unsigned int *seed, int max_seconds) {
-    int sleep_time = (rand_r(seed) % max_seconds) + 1;
-    sleep(sleep_time);
+void random_sleep_time(unsigned int *random_seed, int max_seconds){
+    sleep((rand_r(random_seed) % max_seconds) + 1);
 }
 
-void *ta_thread(void *arg) {
-    unsigned int seed = time(NULL);
+void *ta_thread(void *arg){
+    // Used for generating random sleep times
+    unsigned int random_seed = time(NULL);
 
-    while (1) {
-        // TA sleeps here if no students are waiting
+    while(true){
         sem_wait(&students_sem);
-
         pthread_mutex_lock(&mutex);
-
-        // If all students are finished and nobody is waiting, TA can stop
-        if (all_students_done && waiting_students == 0) {
+        
+        // Check if all students are done and there are no waiting students
+        if (all_students_done && waiting_students == 0){
             pthread_mutex_unlock(&mutex);
             break;
         }
 
-        // Take the next waiting student from the queue
+        // This takes the next student from the waiting queue
         int student_id = waiting_queue[next_help];
-        next_help = (next_help + 1) % NUMBER_OF_CHAIRS;
+        next_help = (next_help + 1) % number_of_chairs;
         waiting_students--;
 
-        printf("TA starts helping Student %d. Waiting students left: %d\n",
-               student_id, waiting_students);
+        printf("TA starts helping Student %d.\n", student_id);
+        printf("Waiting students left: %d\n",waiting_students);
 
         pthread_mutex_unlock(&mutex);
 
-        // Tell this student to enter the office
+        // Signal the student that the TA is ready to help
         sem_post(&student_ready[student_id]);
 
-        // Simulate helping the student
-        random_sleep(&seed, 3);
+        // Simulate helping the student by sleeping for a random amount of time
+        random_sleep_time(&random_seed, 3);
 
-        printf("TA finished helping Student %d.\n", student_id);
+        printf("TA finished helping Student %d.\n",student_id);
 
-        // Tell the student that help is finished
         sem_post(&help_done[student_id]);
     }
 
@@ -83,51 +75,45 @@ void *ta_thread(void *arg) {
     return NULL;
 }
 
-void *student_thread(void *arg) {
+void *student_thread(void *arg){
     int student_id = *(int *)arg;
-    unsigned int seed = time(NULL) + student_id;
+    // Used for generating random sleep times
+    unsigned int random_seed = time(NULL) + student_id;
 
     int help_received = 0;
 
-    while (help_received < MAX_HELP_SESSIONS) {
-        // Student programs for a random amount of time
-        printf("Student %d is programming.\n", student_id);
-        random_sleep(&seed, 5);
+    while (help_received < max_help_sessions){
+        printf("Student %d is programming.\n",student_id);
+        random_sleep_time(&random_seed, 5);
 
         printf("Student %d needs help from the TA.\n", student_id);
 
         pthread_mutex_lock(&mutex);
 
-        if (waiting_students < NUMBER_OF_CHAIRS) {
-            // Student takes a hallway chair
-            waiting_queue[next_seat] = student_id;
-            next_seat = (next_seat + 1) % NUMBER_OF_CHAIRS;
+        if (waiting_students < number_of_chairs){
+            // Add the student to the waiting queue
+            waiting_queue[next_available_seat] = student_id;
+            next_available_seat = (next_available_seat + 1) % number_of_chairs;
             waiting_students++;
 
-            printf("Student %d sits in the hallway. Waiting students: %d\n",
-                   student_id, waiting_students);
+            printf("Student %d sits in the hallway. Waiting students: %d\n",student_id, waiting_students);
 
-            // Wake up the TA or notify TA that a student is waiting
+            // Alert the TA that a student is waiting for help
             sem_post(&students_sem);
 
             pthread_mutex_unlock(&mutex);
-
-            // Wait until TA calls this student into the office
+            
             sem_wait(&student_ready[student_id]);
 
             printf("Student %d is getting help.\n", student_id);
 
-            // Wait until TA finishes helping
             sem_wait(&help_done[student_id]);
 
-            printf("Student %d leaves the TA office.\n", student_id);
+            printf("Student %d leaves the TA office.\n",student_id);
 
             help_received++;
-        } else {
-            // No chairs are available
-            printf("Student %d found no empty chairs and will come back later.\n",
-                   student_id);
-
+        } else{
+            printf("Student %d found no empty chairs and will come back later.\n",student_id);
             pthread_mutex_unlock(&mutex);
         }
     }
@@ -136,31 +122,31 @@ void *student_thread(void *arg) {
     return NULL;
 }
 
-int main(int argc, char *argv[]) {
-    if (argc != 2) {
-        printf("Usage: %s <number_of_students>\n", argv[0]);
+int main(int argc, char *argv[]){
+    if (argc != 2 || atoi(argv[1]) <= 0){
+        printf("Please run the program like this: ./student_ta 5\n");
         return 1;
     }
 
     num_students = atoi(argv[1]);
 
-    if (num_students <= 0) {
-        printf("Please enter a valid number of students.\n");
-        return 1;
-    }
-
     pthread_t ta;
-    pthread_t *students = malloc(num_students * sizeof(pthread_t));
-    int *student_ids = malloc(num_students * sizeof(int));
+    pthread_t students[num_students];
+    int student_ids[num_students];
+    int hallway_chairs[number_of_chairs];
+    sem_t ready_semaphores[num_students];
+    sem_t done_semaphores[num_students];
 
-    student_ready = malloc(num_students * sizeof(sem_t));
-    help_done = malloc(num_students * sizeof(sem_t));
+    waiting_queue = hallway_chairs;
+    student_ready = ready_semaphores;
+    help_done = done_semaphores;
 
     pthread_mutex_init(&mutex, NULL);
 
     sem_init(&students_sem, 0, 0);
 
-    for (int i = 0; i < num_students; i++) {
+    // Initialize semaphores for each student
+    for (int i = 0; i < num_students; i++){
         sem_init(&student_ready[i], 0, 0);
         sem_init(&help_done[i], 0, 0);
     }
@@ -174,35 +160,28 @@ int main(int argc, char *argv[]) {
         pthread_create(&students[i], NULL, student_thread, &student_ids[i]);
     }
 
-    // Wait for all students to finish
     for (int i = 0; i < num_students; i++) {
         pthread_join(students[i], NULL);
     }
 
-    // Tell TA that all students are done
     pthread_mutex_lock(&mutex);
-    all_students_done = 1;
+    all_students_done = true;
     pthread_mutex_unlock(&mutex);
 
-    // Wake TA in case TA is sleeping
+    // Alert the TA that all students are done
     sem_post(&students_sem);
 
-    // Wait for TA to finish
     pthread_join(ta, NULL);
 
-    // Clean up
+
+    // Remove semaphores and mutexes
     pthread_mutex_destroy(&mutex);
     sem_destroy(&students_sem);
 
-    for (int i = 0; i < num_students; i++) {
+    for (int i = 0; i < num_students; i++){
         sem_destroy(&student_ready[i]);
         sem_destroy(&help_done[i]);
     }
-
-    free(students);
-    free(student_ids);
-    free(student_ready);
-    free(help_done);
 
     return 0;
 }
