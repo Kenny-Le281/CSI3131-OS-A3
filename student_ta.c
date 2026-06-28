@@ -84,6 +84,7 @@ void *student_thread(void *arg) {
 
     while (help_received < max_help_sessions) {
         printf("Student %d is programming.\n",student_id);
+        // Simulate the student programming for a random amount of time
         random_sleep_time(&random_seed, 5);
 
         printf("Student %d needs help from the TA.\n", student_id);
