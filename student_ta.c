@@ -32,20 +32,20 @@ sem_t students_sem;
 sem_t *student_ready;
 sem_t *help_done;
 
-void random_sleep_time(unsigned int *random_seed, int max_seconds){
+void random_sleep_time(unsigned int *random_seed, int max_seconds) {
     sleep((rand_r(random_seed) % max_seconds) + 1);
 }
 
-void *ta_thread(void *arg){
+void *ta_thread(void *arg) {
     // Used for generating random sleep times
     unsigned int random_seed = time(NULL);
 
-    while(true){
+    while(true) {
         sem_wait(&students_sem);
         pthread_mutex_lock(&mutex);
         
         // Check if all students are done and there are no waiting students
-        if (all_students_done && waiting_students == 0){
+        if (all_students_done && waiting_students == 0) {
             pthread_mutex_unlock(&mutex);
             break;
         }
@@ -75,14 +75,14 @@ void *ta_thread(void *arg){
     return NULL;
 }
 
-void *student_thread(void *arg){
+void *student_thread(void *arg) {
     int student_id = *(int *)arg;
     // Used for generating random sleep times
     unsigned int random_seed = time(NULL) + student_id;
 
     int help_received = 0;
 
-    while (help_received < max_help_sessions){
+    while (help_received < max_help_sessions) {
         printf("Student %d is programming.\n",student_id);
         random_sleep_time(&random_seed, 5);
 
@@ -90,7 +90,7 @@ void *student_thread(void *arg){
 
         pthread_mutex_lock(&mutex);
 
-        if (waiting_students < number_of_chairs){
+        if (waiting_students < number_of_chairs) {
             // Add the student to the waiting queue
             waiting_queue[next_available_seat] = student_id;
             next_available_seat = (next_available_seat + 1) % number_of_chairs;
@@ -112,7 +112,7 @@ void *student_thread(void *arg){
             printf("Student %d leaves the TA office.\n",student_id);
 
             help_received++;
-        } else{
+        } else {
             printf("Student %d found no empty chairs and will come back later.\n",student_id);
             pthread_mutex_unlock(&mutex);
         }
@@ -122,8 +122,8 @@ void *student_thread(void *arg){
     return NULL;
 }
 
-int main(int argc, char *argv[]){
-    if (argc != 2 || atoi(argv[1]) <= 0){
+int main(int argc, char *argv[]) {
+    if (argc != 2 || atoi(argv[1]) <= 0) {
         printf("Please run the program like this: ./student_ta 5\n");
         return 1;
     }
@@ -146,7 +146,7 @@ int main(int argc, char *argv[]){
     sem_init(&students_sem, 0, 0);
 
     // Initialize semaphores for each student
-    for (int i = 0; i < num_students; i++){
+    for (int i = 0; i < num_students; i++) {
         sem_init(&student_ready[i], 0, 0);
         sem_init(&help_done[i], 0, 0);
     }
@@ -160,6 +160,7 @@ int main(int argc, char *argv[]){
         pthread_create(&students[i], NULL, student_thread, &student_ids[i]);
     }
 
+    // Wait until all student threads have finished
     for (int i = 0; i < num_students; i++) {
         pthread_join(students[i], NULL);
     }
@@ -171,14 +172,14 @@ int main(int argc, char *argv[]){
     // Alert the TA that all students are done
     sem_post(&students_sem);
 
+    // Wait for the TA thread to finish
     pthread_join(ta, NULL);
-
 
     // Remove semaphores and mutexes
     pthread_mutex_destroy(&mutex);
     sem_destroy(&students_sem);
 
-    for (int i = 0; i < num_students; i++){
+    for (int i = 0; i < num_students; i++) {
         sem_destroy(&student_ready[i]);
         sem_destroy(&help_done[i]);
     }
